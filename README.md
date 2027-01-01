@@ -1,49 +1,47 @@
 # Hash Cryptography Tool
 
-A web tool for hashing, password verification, encoding, and text encryption, live at [hash.shubhattin.in](https://hash.shubhattin.in). Everything runs in your browser, and nothing you type is sent anywhere.
+Hashing, password hashing, and text encryption in your browser: **[hash.shubhattin.in](https://hash.shubhattin.in)**
 
-## What it does
+Nothing you type is sent anywhere. All the cryptography is Rust, compiled to WebAssembly.
 
-### Hashes (`/`)
+## Tools
 
-- **Digests:** SHA-256, SHA-512, SHA3-256, and SHA3-512 of UTF-8 text.
-- **Base64:** encode and decode text.
-- **Random values:** UUID v4, UUID v6, 16-byte hex salt, and alphanumeric codes.
+| Page | What you can do |
+| --- | --- |
+| [**Hashes**](https://hash.shubhattin.in) | SHA-256, SHA-512, SHA3-256 and SHA3-512 digests, Base64, and random UUIDs, salts and codes |
+| [**Passwords**](https://hash.shubhattin.in/pass_hash) | Hash and verify with Argon2, bcrypt, scrypt (including the Better Auth preset) or salted SHA |
+| [**Encrypt**](https://hash.shubhattin.in/encrypt) | Lock text with a passphrase, and unlock it again |
 
-### Passwords (`/pass_hash`)
+### Encryption algorithms
 
-- **Argon2:** hash and verify with Argon2id, Argon2i, or Argon2d.
-- **bcrypt:** hash and verify with configurable cost.
-- **scrypt:** hash and verify with custom parameters or the Better Auth preset.
-- **Salted SHA:** hash and verify with SHA-256, SHA-512, SHA3-256, or SHA3-512.
+Decrypting detects the algorithm from the text, so you only choose when encrypting.
 
-### Encrypt (`/encrypt`)
+| Algorithm | Key from passphrase | Use it for |
+| --- | --- | --- |
+| **XChaCha20-Poly1305** | Argon2id, 32 MiB | Almost everything. This is the default. |
+| **AES-256-GCM + HKDF** | Argon2id, 32 MiB | When you want a NIST standard cipher |
+| **AES-256-GCM-SIV** | Argon2id, 64 MiB | Extra safety margin, a little slower |
+| **Legacy AES-256-GCM** | SHA-256 | Text for older copies of this tool |
 
-- **AES-256-GCM:** encrypt and decrypt text with a passphrase.
+The payload format is documented in [`encrypt_v2.rs`](src/utils/encrypt_v2.rs).
 
-## Run locally
+## Development
 
-Install `cargo-leptos` and start the dev server at `http://127.0.0.1:3000`:
+You need [Rust](https://rustup.rs) and [cargo-leptos](https://github.com/leptos-rs/cargo-leptos). The browser tests also need [uv](https://docs.astral.sh/uv/).
 
 ```sh
 cargo install cargo-leptos --locked
-cargo leptos watch
+
+cargo leptos watch           # dev server at http://127.0.0.1:3000
+cargo test --lib             # unit tests
+./scripts/build.sh           # production build in target/site
+./scripts/test-browser.sh    # browser tests against that build
 ```
 
-Run tests or create a production build in `target/site`:
+Every pull request runs these tests. Pushes to `main` run them again, then deploy to GitHub Pages.
 
-```sh
-cargo test --lib
-./scripts/build.sh
-```
-
-## Stack and deployment
-
-Built with Rust, [Leptos](https://leptos.dev/) (static pages + hydration), [Tailwind CSS v4](https://tailwindcss.com/), shadcn-style [rust-ui](https://leptos.rust-ui.com) components, and the [Catppuccin](https://tweakcn.com/r/themes/catppuccin.json) theme.
-
-Pushes to `main` deploy to GitHub Pages. Contributors can read [AGENTS.md](AGENTS.md) for codebase layout, conventions, and crypto formats.
+Built with [Leptos](https://leptos.dev/), [Tailwind CSS](https://tailwindcss.com/), [rust-ui](https://leptos.rust-ui.com) components and the [Catppuccin](https://tweakcn.com/r/themes/catppuccin.json) theme. The code layout and conventions are in [AGENTS.md](AGENTS.md).
 
 ## History
 
-- [SvelteKit](https://kit.svelte.dev/) + [PicoCSS](https://picocss.com/) until [this commit](https://github.com/shubhattin/hash_cryptography_tool/tree/8aab7cf9615c2189a3b8268c069280da9b49dc85)
-- [FastAPI](https://fastapi.tiangolo.com/) + [htmx](https://htmx.org/) + PicoCSS until [this commit](https://github.com/shubhattin/hash_cryptography_tool/tree/694834ecd6fd9f0a283d8f4992a6e57b345953da)
+Earlier versions used [SvelteKit](https://github.com/shubhattin/hash_cryptography_tool/tree/8aab7cf9615c2189a3b8268c069280da9b49dc85), and before that [FastAPI and htmx](https://github.com/shubhattin/hash_cryptography_tool/tree/694834ecd6fd9f0a283d8f4992a6e57b345953da).

@@ -2,8 +2,8 @@
 //! Verify cards. A panel only supplies its controls and two functions.
 
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
+use crate::components::job::{Job, Took};
 use crate::components::output::OutputField;
 use crate::components::secret_input::SecretInput;
 use crate::components::ui::alert::{Alert, AlertVariant};
@@ -13,54 +13,6 @@ use crate::components::ui::field::Field;
 use crate::components::ui::icon::{Icon, LuArrowRight};
 use crate::components::ui::spinner::Spinner;
 use crate::components::ui::textarea::Textarea;
-use crate::utils::browser::{format_ms, next_paint, now_ms};
-
-/// A finished computation and how long it took.
-#[derive(Clone)]
-struct Done<T> {
-  result: Result<T, String>,
-  took_ms: f64,
-}
-
-/// One slow computation at a time, with its latest result.
-struct Job<T: Send + Sync + 'static> {
-  busy: RwSignal<bool>,
-  done: RwSignal<Option<Done<T>>>,
-}
-
-impl<T: Send + Sync + 'static> Clone for Job<T> {
-  fn clone(&self) -> Self {
-    *self
-  }
-}
-
-impl<T: Send + Sync + 'static> Copy for Job<T> {}
-
-impl<T: Send + Sync + 'static> Job<T> {
-  fn new() -> Self {
-    Self {
-      busy: RwSignal::new(false),
-      done: RwSignal::new(None),
-    }
-  }
-
-  /// Runs `work` on the main thread, after the browser has drawn the spinner.
-  fn run(self, work: impl FnOnce() -> Result<T, String> + 'static) {
-    if self.busy.get_untracked() {
-      return;
-    }
-    self.busy.set(true);
-    self.done.set(None);
-    spawn_local(async move {
-      next_paint().await;
-      let start = now_ms();
-      let result = work();
-      let took_ms = now_ms() - start;
-      self.done.set(Some(Done { result, took_ms }));
-      self.busy.set(false);
-    });
-  }
-}
 
 /// Parameters on top, Hash and Verify side by side below.
 #[component]
@@ -133,7 +85,7 @@ fn HashCard(
   on_use: Callback<String>,
 ) -> impl IntoView {
   let password = RwSignal::new(String::new());
-  let job = Job::<String>::new();
+  let job = Job::<String>::default();
   let output = Signal::derive(move || {
     let done = job.done.read();
     done
@@ -166,19 +118,7 @@ fn HashCard(
               busy=job.busy
               incomplete=Signal::derive(move || password.read().is_empty())
             />
-            {move || {
-              job
-                .done
-                .get()
-                .filter(|d| d.result.is_ok())
-                .map(|d| {
-                  view! {
-                    <span class="text-xs text-muted-foreground tabular-nums">
-                      "Took " {format_ms(d.took_ms)}
-                    </span>
-                  }
-                })
-            }}
+            <Took job />
           </div>
           <OutputField
             label="Hash"
@@ -224,7 +164,7 @@ fn VerifyCard(
   verify_params: Option<Callback<()>>,
 ) -> impl IntoView {
   let password = RwSignal::new(String::new());
-  let job = Job::<bool>::new();
+  let job = Job::<bool>::default();
   // A verdict never outlives the values it was about.
   Effect::new(move |_| {
     password.track();

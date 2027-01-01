@@ -56,11 +56,16 @@ web-sys = { version = "0.3", features = [
 ] }
 
 # Crypto
-aes-gcm = "0.10"
-argon2 = "0.5"
+# `aes` is only listed to wipe its round keys; the AEAD crates don't forward that feature.
+aes = { version = "0.8", features = ["zeroize"] }
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+aes-gcm-siv = "0.11"
+argon2 = { version = "0.5", features = ["zeroize"] }
 base64 = "0.22"
 bcrypt = "0.17"
+chacha20poly1305 = "0.10"
 hex = "0.4"
+hkdf = "0.12"
 rand = "0.9"
 scrypt = "0.11"
 sha2 = "0.10"
@@ -69,6 +74,7 @@ subtle = "2.6"
 thiserror = "2"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v6", "std", "rng"] }
+zeroize = "1"
 
 # Browser only
 console_error_panic_hook = { version = "0.1", optional = true }
