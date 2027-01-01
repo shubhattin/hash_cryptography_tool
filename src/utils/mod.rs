@@ -1,5 +1,7 @@
-//! Cryptographic helpers mirroring the Svelte app's features, implemented in Rust.
+//! The crypto behind every tool (plain Rust, unit-tested natively), plus
+//! browser helpers.
 
+pub mod browser;
 pub mod codec;
 pub mod encrypt;
 pub mod hash;

@@ -1,78 +1,107 @@
 [package]
 name = "hash_tool_rs"
-version = "0.1.0"
-edition = "2021"
+version = "0.2.0"
+edition = "2024"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# `ssr` renders the static pages (and the dev server); `hydrate` is the browser
+# bundle. cargo-leptos turns defaults off for both of its builds.
+default = ["ssr"]
+hydrate = [
+  "leptos/hydrate",
+  "dep:console_error_panic_hook",
+  "dep:wasm-bindgen",
+  "uuid/js",
+]
+ssr = [
+  "dep:axum",
+  "dep:tokio",
+  "dep:leptos_axum",
+  "leptos/ssr",
+  "leptos_meta/ssr",
+  "leptos_router/ssr",
+]
+
 [dependencies]
-leptos = { version = "0.8.0" }
-leptos_meta = { version = "0.8.0" }
-leptos_router = { version = "0.8.0" }
-leptos_axum = { version = "0.8.0", optional = true }
-axum = { version = "0.8.0", optional = true }
-tokio = { version = "1", default-features = false, features = [
-    "rt-multi-thread",
-], optional = true }
-tower-http = { version = "0.6", features = ["fs"], optional = true }
-console_error_panic_hook = { version = "0.1", optional = true }
-wasm-bindgen = { version = "0.2.106", optional = true }
-web-sys = { version = "0.3", optional = true, features = [
-    "Window",
-    "Storage",
-    "Document",
-    "HtmlElement",
-    "Navigator",
-    "Clipboard",
+# UI
+leptos = "0.8.23"
+leptos_router = "0.8.17"
+leptos_meta = "0.8.7"
+icondata_core = "0.1"
+icondata_lu = "0.1"
+tw_merge = { version = "0.1.22", features = ["variant"] }
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+  "Clipboard",
+  "Document",
+  "DomRect",
+  "DomTokenList",
+  "Element",
+  "EventTarget",
+  "HtmlElement",
+  "HtmlInputElement",
+  "KeyboardEvent",
+  "MediaQueryList",
+  "Navigator",
+  "Node",
+  "NodeList",
+  "Performance",
+  "Storage",
+  "Window",
 ] }
 
-sha2 = "0.10"
-sha3 = "0.10"
-hex = "0.4"
-rand = "0.9"
+# Crypto
 aes-gcm = "0.10"
+argon2 = "0.5"
 base64 = "0.22"
 bcrypt = "0.17"
-argon2 = "0.5"
+hex = "0.4"
+rand = "0.9"
 scrypt = "0.11"
+sha2 = "0.10"
+sha3 = "0.10"
 subtle = "2.6"
 thiserror = "2"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v6", "std", "rng"] }
 
+# Browser only
+console_error_panic_hook = { version = "0.1", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+
+# Server only
+axum = { version = "0.8", optional = true }
+leptos_axum = { version = "0.8.10", optional = true }
+tokio = { version = "1", optional = true, default-features = false, features = [
+  "macros",
+  "net",
+  "rt-multi-thread",
+] }
+
+# Three getrandom majors are in the tree (argon2, rand, uuid); each needs its
+# browser backend switched on.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
-[features]
-default = []
-hydrate = [
-    "leptos/hydrate",
-    "dep:console_error_panic_hook",
-    "dep:wasm-bindgen",
-    "dep:web-sys",
-    "uuid/js",
-]
-ssr = [
-    "dep:axum",
-    "dep:tokio",
-    "dep:leptos_axum",
-    "dep:tower-http",
-    "leptos/ssr",
-    "leptos_meta/ssr",
-    "leptos_router/ssr",
-]
+# bcrypt / argon2 / scrypt are unusably slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 strip = true
-debug = false
 
+# WASM bundle (cargo-leptos `lib-profile-release`): optimise for size.
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
-lto = true
+lto = "fat"
 codegen-units = 1
 panic = "abort"
 
@@ -80,14 +109,13 @@ panic = "abort"
 output-name = "hash_tool_rs"
 site-root = "target/site"
 site-pkg-dir = "pkg"
-style-file = "style/app.css"
+tailwind-input-file = "style/tailwind.css"
 assets-dir = "public"
 site-addr = "127.0.0.1:3000"
 reload-port = 3001
-env = "DEV"
 bin-features = ["ssr"]
-lib-features = ["hydrate"]
 bin-default-features = false
+lib-features = ["hydrate"]
 lib-default-features = false
 lib-profile-release = "wasm-release"
-watch-additional-files = ["style/tailwind.css", "package.json"]
+env = "DEV"

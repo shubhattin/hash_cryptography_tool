@@ -1,38 +1,47 @@
 # Hash Cryptography Tool
 
-Browser-side hashing, encryption, and password tools. Live: [hash.shubhattin.in](https://hash.shubhattin.in)
+A web tool for hashing, password verification, encoding, and text encryption, live at [hash.shubhattin.in](https://hash.shubhattin.in). Everything runs in your browser, and nothing you type is sent anywhere.
 
-**Stack:** [Leptos](https://leptos.dev/) · [Tailwind CSS v4](https://tailwindcss.com/) · [Bun](https://bun.sh/) · Rust
+## What it does
 
-All crypto runs in the browser — nothing is sent to a server. UTF-8 supported throughout.
+### Hashes (`/`)
 
-## Features
+- **Digests:** SHA-256, SHA-512, SHA3-256, and SHA3-512 of UTF-8 text.
+- **Base64:** encode and decode text.
+- **Random values:** UUID v4, UUID v6, 16-byte hex salt, and alphanumeric codes.
 
-**Hashes** (`/`)
-- SHA-256, SHA-512, SHA3-256, SHA3-512 digests
-- Base64 encode / decode
-- Random salt (16 bytes, hex)
-- UUID v4 and v6 generators
-- Random alphanumeric codes
+### Passwords (`/pass_hash`)
 
-**Password hashing** (`/pass_hash`)
-- Salted SHA-256 / SHA-512 / SHA3-256 / SHA3-512 (hash + verify)
-- Bcrypt (hash + verify)
-- Argon2id / Argon2d / Argon2i (hash + verify)
-- Scrypt (hash + verify), including **Better Auth** preset
+- **Argon2:** hash and verify with Argon2id, Argon2i, or Argon2d.
+- **bcrypt:** hash and verify with configurable cost.
+- **scrypt:** hash and verify with custom parameters or the Better Auth preset.
+- **Salted SHA:** hash and verify with SHA-256, SHA-512, SHA3-256, or SHA3-512.
 
-**Encrypt / decrypt** (`/encrypt`)
-- AES-256-GCM with passphrase (SHA-256 key derivation)
+### Encrypt (`/encrypt`)
 
-## Commands
+- **AES-256-GCM:** encrypt and decrypt text with a passphrase.
 
-```bash
-bun install          # setup
-bun run dev            # watch + rebuild → target/site
-bun run build          # production build
-bun run preview        # serve target/site at :3000
-cargo test             # Rust tests
+## Run locally
+
+Install `cargo-leptos` and start the dev server at `http://127.0.0.1:3000`:
+
+```sh
+cargo install cargo-leptos --locked
+cargo leptos watch
 ```
+
+Run tests or create a production build in `target/site`:
+
+```sh
+cargo test --lib
+./scripts/build.sh
+```
+
+## Stack and deployment
+
+Built with Rust, [Leptos](https://leptos.dev/) (static pages + hydration), [Tailwind CSS v4](https://tailwindcss.com/), shadcn-style [rust-ui](https://leptos.rust-ui.com) components, and the [Catppuccin](https://tweakcn.com/r/themes/catppuccin.json) theme.
+
+Pushes to `main` deploy to GitHub Pages. Contributors can read [AGENTS.md](AGENTS.md) for codebase layout, conventions, and crypto formats.
 
 ## History
 

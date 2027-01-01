@@ -1,0 +1,5 @@
+# Leptos 0.8 on stable Rust (same toolchain as the other Leptos apps).
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+targets = ["wasm32-unknown-unknown"]

@@ -1,2 +1,8 @@
+# Leptos picks the WASM file name (`hash_tool_rs.wasm` vs `…_bg.wasm`) from this
+# variable at compile time, so every build has to agree on it.
+[env]
+LEPTOS_OUTPUT_NAME = "hash_tool_rs"
+
+# getrandom needs to be told to use the Web Crypto API in the browser.
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="wasm_js"']

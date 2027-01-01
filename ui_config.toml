@@ -1,0 +1,6 @@
+# rust-ui (https://leptos.rust-ui.com) CLI config: `ui add <component>` copies
+# components into src/components/ui. See AGENTS.md for local changes made to them.
+base_color = "neutral"
+color_theme = "default"
+base_path_components = "src/components"
+rtl = false
