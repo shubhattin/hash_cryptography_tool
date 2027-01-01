@@ -1,55 +1,41 @@
+//! Renders every route to static HTML in `target/site`, then serves it for
+//! local development (`cargo leptos watch`). With `--ssg-only` it stops after
+//! rendering; `scripts/build.sh` uses that for the production build.
+
+#![recursion_limit = "256"]
+
 #[cfg(feature = "ssr")]
 #[tokio::main]
-async fn main() {
-    use axum::Router;
-    use leptos::config::get_configuration;
-    use leptos::prelude::*;
-    use leptos_axum::{
-        file_and_error_handler, generate_route_list_with_exclusions_and_ssg_and_context,
-        LeptosRoutes,
-    };
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+  use hash_tool_rs::app::shell;
+  use leptos::prelude::*;
+  use leptos_axum::{LeptosRoutes, generate_route_list_with_ssg};
 
-    use hash_tool_rs::app::Shell;
+  let options = get_configuration(Some("Cargo.toml"))?.leptos_options;
+  let addr = options.site_addr;
 
-    let conf = get_configuration(Some("Cargo.toml")).expect("load Leptos config");
-    let leptos_options = conf.leptos_options;
-    let addr = leptos_options.site_addr;
+  // The full shell, not just `App`: the files need the hydration scripts.
+  let (routes, static_files) = generate_route_list_with_ssg({
+    let options = options.clone();
+    move || shell(options.clone())
+  });
+  static_files.generate(&options).await;
+  if std::env::args().any(|arg| arg == "--ssg-only") {
+    return Ok(());
+  }
 
-    // SSG must render the full Shell (with HydrationScripts), not App alone.
-    let (routes, static_generator) = generate_route_list_with_exclusions_and_ssg_and_context(
-        {
-            let leptos_options = leptos_options.clone();
-            move || {
-                let options = leptos_options.clone();
-                view! { <Shell options/> }
-            }
-        },
-        None,
-        || {},
-    );
-    static_generator.generate(&leptos_options).await;
-
-    if std::env::args().any(|arg| arg == "--ssg-only") {
-        return;
-    }
-
-    let app = Router::new()
-        .leptos_routes(&leptos_options, routes, {
-            let leptos_options = leptos_options.clone();
-            move || {
-                let options = leptos_options.clone();
-                view! { <Shell options/> }
-            }
-        })
-        .fallback(file_and_error_handler(|options| view! { <Shell options/> }))
-        .with_state(leptos_options);
-
-    println!("listening on http://{addr}");
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
-    axum::serve(listener, app.into_make_service())
-        .await
-        .unwrap();
+  let app = axum::Router::new()
+    .leptos_routes(&options, routes, {
+      let options = options.clone();
+      move || shell(options.clone())
+    })
+    .fallback(leptos_axum::file_and_error_handler(shell))
+    .with_state(options);
+  let listener = tokio::net::TcpListener::bind(&addr).await?;
+  eprintln!("listening on http://{addr}");
+  axum::serve(listener, app).await?;
+  Ok(())
 }
 
 #[cfg(not(feature = "ssr"))]
-pub fn main() {}
+fn main() {}

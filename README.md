@@ -2,7 +2,7 @@
 
 Browser-side hashing, encryption, and password tools. Live: [hash.shubhattin.in](https://hash.shubhattin.in)
 
-**Stack:** [Leptos](https://leptos.dev/) · [Tailwind CSS v4](https://tailwindcss.com/) · [Bun](https://bun.sh/) · Rust
+**Stack:** Rust · [Leptos](https://leptos.dev/) (static pages + hydration) · [Tailwind CSS v4](https://tailwindcss.com/) · [rust-ui](https://leptos.rust-ui.com) components · [Catppuccin](https://tweakcn.com/r/themes/catppuccin.json) theme
 
 All crypto runs in the browser — nothing is sent to a server. UTF-8 supported throughout.
 
@@ -24,15 +24,16 @@ All crypto runs in the browser — nothing is sent to a server. UTF-8 supported 
 **Encrypt / decrypt** (`/encrypt`)
 - AES-256-GCM with passphrase (SHA-256 key derivation)
 
-## Commands
+## Run locally
 
-```bash
-bun install          # setup
-bun run dev            # watch + rebuild → target/site
-bun run build          # production build
-bun run preview        # serve target/site at :3000
-cargo test             # Rust tests
+```sh
+cargo install cargo-leptos --locked
+cargo leptos watch      # http://127.0.0.1:3000, rebuilds on change
+cargo test --lib        # unit tests
+./scripts/build.sh      # production build → target/site
 ```
+
+Conventions and quirks for contributors are in [AGENTS.md](AGENTS.md). Pushes to `main` deploy to GitHub Pages.
 
 ## History
 
