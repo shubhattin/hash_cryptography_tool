@@ -50,9 +50,9 @@ People have stored hashes and payloads made by this site, so these must not chan
 - scrypt: `salt_hex:hash_hex`, without parameters.
 - Better Auth scrypt: N=16384, r=16, p=1, 64 bytes, NFKC password, salt as hex text.
 - Legacy AES-256-GCM: `base64(nonce)-base64(ciphertext + tag)`, key = SHA-256 of the passphrase.
-- `v2:{cipher}:{base64}`: Argon2id with an AEAD cipher. The layout is documented at the top of
-  `utils/encrypt_v2.rs`. The Argon2id settings are stored in the payload, so the defaults for new
-  payloads can change. Anything else needs a new version prefix.
+- `{cipher}:{base64}`: Argon2id with an AEAD cipher. The layout is documented at the top of
+  `utils/encrypt_argon2.rs`. The Argon2id settings are stored in the payload, so the defaults for new
+  payloads can change. Any other change to the layout needs a new cipher name.
 
 Hashing and key derivation block the main thread. `components::job::Job` waits one paint first so that the spinner shows.
 

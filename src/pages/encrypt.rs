@@ -11,16 +11,58 @@ use crate::components::ui::badge::{Badge, BadgeVariant};
 use crate::components::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::ui::card::{Card, CardContent, CardHeader, CardTitle};
 use crate::components::ui::field::Field;
-use crate::components::ui::icon::{Icon, LuLock, LuLockOpen};
+use crate::components::ui::icon::{Icon, LuLock, LuLockOpen, LuRotateCcw};
+use crate::components::ui::input::NumberInput;
 use crate::components::ui::segmented::Segmented;
 use crate::components::ui::spinner::Spinner;
 use crate::components::ui::textarea::Textarea;
-use crate::utils::encrypt_v2::{Cipher, Detected, Scheme, decrypt, detect, encrypt};
+use crate::utils::encrypt_argon2::{Cipher, Detected, KdfParams, Scheme, decrypt, detect, encrypt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
   Encrypt,
   Decrypt,
+}
+
+/// The Argon2id settings for new payloads, as the form edits them.
+#[derive(Clone, Copy)]
+struct KdfSettings {
+  memory_mib: RwSignal<u32>,
+  passes: RwSignal<u32>,
+  lanes: RwSignal<u32>,
+}
+
+impl KdfSettings {
+  fn new(kdf: KdfParams) -> Self {
+    Self {
+      memory_mib: RwSignal::new(kdf.memory_kib / 1024),
+      passes: RwSignal::new(kdf.passes.into()),
+      lanes: RwSignal::new(kdf.lanes.into()),
+    }
+  }
+
+  fn set(self, kdf: KdfParams) {
+    self.memory_mib.set(kdf.memory_kib / 1024);
+    self.passes.set(kdf.passes.into());
+    self.lanes.set(kdf.lanes.into());
+  }
+
+  fn get(self) -> KdfParams {
+    // The fields keep these in range. `encrypt` checks them again.
+    let small = |n: u32| u8::try_from(n).unwrap_or(u8::MAX);
+    KdfParams {
+      memory_kib: self.memory_mib.get() * 1024,
+      passes: small(self.passes.get()),
+      lanes: small(self.lanes.get()),
+    }
+  }
+}
+
+fn default_kdf(scheme: Scheme) -> Option<KdfParams> {
+  match scheme {
+    Scheme::Argon2(cipher) => Some(cipher.default_kdf()),
+    Scheme::Legacy => None,
+  }
 }
 
 /// How the key is made, e.g. `Argon2id · 32 MiB · 3 passes · 1 lane`.
@@ -33,17 +75,17 @@ fn kdf_text(detected: Detected) -> String {
 /// Badge and trade-offs of a scheme.
 fn about(scheme: Scheme) -> (&'static str, BadgeVariant, &'static str) {
   match scheme {
-    Scheme::V2(Cipher::XChaCha20Poly1305) => (
+    Scheme::Argon2(Cipher::XChaCha20Poly1305) => (
       "Recommended",
       BadgeVariant::Default,
       "Fast on every device, with a random nonce so long that it never repeats in practice.",
     ),
-    Scheme::V2(Cipher::Aes256Gcm) => (
+    Scheme::Argon2(Cipher::Aes256Gcm) => (
       "Standard",
       BadgeVariant::Secondary,
       "The widely used NIST cipher, with an extra key derivation step for every payload.",
     ),
-    Scheme::V2(Cipher::Aes256GcmSiv) => (
+    Scheme::Argon2(Cipher::Aes256GcmSiv) => (
       "Hardened",
       BadgeVariant::Secondary,
       "Stays safe even if a nonce repeats, and each guess costs twice the memory. Slowest, and may fail on devices low on memory.",
@@ -57,7 +99,7 @@ fn about(scheme: Scheme) -> (&'static str, BadgeVariant, &'static str) {
 }
 
 #[component]
-fn SchemePicker(value: RwSignal<Scheme>) -> impl IntoView {
+fn SchemePicker(value: RwSignal<Scheme>, settings: KdfSettings) -> impl IntoView {
   view! {
     <fieldset class="min-w-0">
       <legend class="mb-2 text-sm leading-none font-medium">"Algorithm"</legend>
@@ -65,9 +107,10 @@ fn SchemePicker(value: RwSignal<Scheme>) -> impl IntoView {
         {Scheme::ALL
           .map(|scheme| {
             let (badge, variant, text) = about(scheme);
-            let kdf = match scheme {
-              Scheme::V2(cipher) => Some(cipher.default_kdf()),
-              Scheme::Legacy => None,
+            // The chosen card follows the fields below; the others show their defaults.
+            let kdf = move || {
+              default_kdf(scheme)
+                .map(|default| if value.get() == scheme { settings.get() } else { default })
             };
             view! {
               <label class="relative flex cursor-pointer flex-col items-start gap-1.5 rounded-md border border-input p-3 transition-colors select-none hover:bg-muted/50 has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/30">
@@ -83,7 +126,7 @@ fn SchemePicker(value: RwSignal<Scheme>) -> impl IntoView {
                 <span class="text-sm font-medium">{scheme.name()}</span>
                 <span class="text-xs/relaxed text-muted-foreground">{text}</span>
                 <span class="mt-auto pt-1 text-xs text-muted-foreground tabular-nums">
-                  {kdf_text(Detected { scheme, kdf })}
+                  {move || kdf_text(Detected { scheme, kdf: kdf() })}
                 </span>
               </label>
             }
@@ -91,6 +134,54 @@ fn SchemePicker(value: RwSignal<Scheme>) -> impl IntoView {
           .collect_view()}
       </div>
     </fieldset>
+  }
+}
+
+/// Memory, passes and lanes of Argon2id. Nothing for the legacy format, which has no settings.
+#[component]
+fn KdfFields(scheme: RwSignal<Scheme>, settings: KdfSettings) -> impl IntoView {
+  let changed = move || default_kdf(scheme.get()).is_some_and(|default| settings.get() != default);
+  let (memory, passes, lanes) = (KdfParams::MEMORY_KIB, KdfParams::PASSES, KdfParams::LANES);
+  let (min_mib, max_mib) = (memory.start() / 1024, memory.end() / 1024);
+  let (min_passes, max_passes) = (u32::from(*passes.start()), u32::from(*passes.end()));
+  let (min_lanes, max_lanes) = (u32::from(*lanes.start()), u32::from(*lanes.end()));
+  view! {
+    <Show when=move || default_kdf(scheme.get()).is_some()>
+      <fieldset class="min-w-0">
+        <legend class="sr-only">"Argon2id settings"</legend>
+        <div class="grid gap-4 sm:grid-cols-3">
+          <Field label=format!("Memory (MiB, {min_mib} to {max_mib})") html_for="encrypt-memory">
+            <NumberInput value=settings.memory_mib min=min_mib max=max_mib id="encrypt-memory" />
+          </Field>
+          <Field label=format!("Passes ({min_passes} to {max_passes})") html_for="encrypt-passes">
+            <NumberInput value=settings.passes min=min_passes max=max_passes id="encrypt-passes" />
+          </Field>
+          <Field label=format!("Lanes ({min_lanes} to {max_lanes})") html_for="encrypt-lanes">
+            <NumberInput value=settings.lanes min=min_lanes max=max_lanes id="encrypt-lanes" />
+          </Field>
+        </div>
+        <div class="mt-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
+          <p class="text-xs/relaxed text-muted-foreground">
+            "More memory and passes slow down guessing, but also encrypting and decrypting. Saved in the result."
+          </p>
+          <Show when=changed>
+            <Button
+              variant=ButtonVariant::Ghost
+              size=ButtonSize::Xs
+              class="text-muted-foreground"
+              on:click=move |_| {
+                if let Some(default) = default_kdf(scheme.get_untracked()) {
+                  settings.set(default);
+                }
+              }
+            >
+              <Icon icon=LuRotateCcw />
+              "Reset to defaults"
+            </Button>
+          </Show>
+        </div>
+      </fieldset>
+    </Show>
   }
 }
 
@@ -125,15 +216,24 @@ fn DetectedScheme(#[prop(into)] payload: Signal<String>) -> impl IntoView {
 pub fn EncryptPage() -> impl IntoView {
   provide_hide_secrets();
   let mode = RwSignal::new(Mode::Encrypt);
-  let scheme = RwSignal::new(Scheme::ALL[0]);
+  let cipher = Cipher::XChaCha20Poly1305;
+  let scheme = RwSignal::new(Scheme::Argon2(cipher));
+  let settings = KdfSettings::new(cipher.default_kdf());
   let text = RwSignal::new(String::new());
   let passphrase = RwSignal::new(String::new());
   let job = Job::<String>::default();
 
+  // Every algorithm starts from its own defaults.
+  Effect::new(move |_| {
+    if let Some(default) = default_kdf(scheme.get()) {
+      settings.set(default);
+    }
+  });
   // A result never outlives the input it came from.
   Effect::new(move |_| {
     mode.track();
     scheme.track();
+    settings.get();
     text.track();
     passphrase.track();
     job.done.set(None);
@@ -153,7 +253,12 @@ pub fn EncryptPage() -> impl IntoView {
     job.run(move || {
       let (text, key) = (text.read_untracked(), passphrase.read_untracked());
       match mode.get_untracked() {
-        Mode::Encrypt => encrypt(scheme.get_untracked(), &text, &key),
+        Mode::Encrypt => encrypt(
+          scheme.get_untracked(),
+          Some(untrack(|| settings.get())),
+          &text,
+          &key,
+        ),
         Mode::Decrypt => decrypt(&text, &key),
       }
       .map_err(|e| e.to_string())
@@ -184,7 +289,8 @@ pub fn EncryptPage() -> impl IntoView {
         </CardHeader>
         <CardContent class="space-y-5">
           <Show when=encrypting>
-            <SchemePicker value=scheme />
+            <SchemePicker value=scheme settings />
+            <KdfFields scheme settings />
           </Show>
           <div class="grid gap-x-6 gap-y-5 lg:grid-cols-2">
             <form class="flex min-w-0 flex-col gap-4" on:submit=on_submit>

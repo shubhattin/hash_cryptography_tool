@@ -14,7 +14,7 @@ Nothing you type is sent anywhere. All the cryptography is Rust, compiled to Web
 
 ### Encryption algorithms
 
-Decrypting detects the algorithm from the text, so you only choose when encrypting.
+Decrypting detects the algorithm and its settings from the text, so you only choose when encrypting. The Argon2id memory, passes and lanes can be changed; the table shows the defaults.
 
 | Algorithm | Key from passphrase | Use it for |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ Decrypting detects the algorithm from the text, so you only choose when encrypti
 | **AES-256-GCM-SIV** | Argon2id, 64 MiB | Extra safety margin, a little slower |
 | **Legacy AES-256-GCM** | SHA-256 | Text for older copies of this tool |
 
-The payload format is documented in [`encrypt_v2.rs`](src/utils/encrypt_v2.rs).
+The payload format is documented in [`encrypt_argon2.rs`](src/utils/encrypt_argon2.rs).
 
 ## Development
 

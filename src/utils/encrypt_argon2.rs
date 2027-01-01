@@ -1,11 +1,11 @@
 //! Passphrase encryption with Argon2id and a choice of AEAD ciphers, plus the entry points
 //! that cover every format, including [`Legacy`](Scheme::Legacy).
 //!
-//! Payload: `v2:{cipher}:{base64(header + nonce + ciphertext + tag)}`
+//! Payload: `{cipher}:{base64(header + nonce + ciphertext + tag)}`
 //!
 //! - Header (22 bytes): Argon2id memory in KiB (u32, big-endian), passes (u8), lanes (u8),
 //!   salt (16 bytes).
-//! - AAD: the text `v2:{cipher}:` followed by the header, so neither can be changed.
+//! - AAD: [`AAD_PREFIX`] + `{cipher}:` + header, so neither can be changed.
 //! - Plaintext: text length (u32, big-endian), UTF-8 text, zeros up to a multiple of 256 bytes.
 //!   The padding hides the exact length of short secrets.
 //! - Key: 32 bytes of Argon2id (v1.3) over the exact UTF-8 passphrase. `aes256gcm` passes it
@@ -27,7 +27,9 @@ use zeroize::Zeroizing;
 
 use super::encrypt::{EncryptError, decrypt_text, encrypt_text};
 
-const VERSION: &str = "v2";
+/// Payloads from the first day started with this. It is no longer shown, and decrypting skips it,
+/// but it stays part of what is authenticated so that those payloads still open.
+const AAD_PREFIX: &str = "v2:";
 const HKDF_INFO: &[u8] = b"hash_cryptography_tool/v2/aes256gcm";
 
 const SALT_LEN: usize = 16;
@@ -40,7 +42,7 @@ const HEADER_B64_LEN: usize = HEADER_LEN.div_ceil(3) * 4;
 
 type Key = Zeroizing<[u8; 32]>;
 
-/// The ciphers of the `v2` format.
+/// The ciphers that go with an Argon2id key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cipher {
   XChaCha20Poly1305,
@@ -143,7 +145,7 @@ impl Cipher {
   }
 }
 
-/// Argon2id settings, stored in every `v2` payload.
+/// Argon2id settings, stored in every payload that uses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KdfParams {
   pub memory_kib: u32,
@@ -154,9 +156,9 @@ pub struct KdfParams {
 impl KdfParams {
   /// From the OWASP minimum (19 MiB, 2 passes) to what a browser tab can still handle, so a
   /// crafted payload can't freeze the page or exhaust its memory.
-  const MEMORY_KIB: RangeInclusive<u32> = 19 * 1024..=256 * 1024;
-  const PASSES: RangeInclusive<u8> = 2..=10;
-  const LANES: RangeInclusive<u8> = 1..=4;
+  pub const MEMORY_KIB: RangeInclusive<u32> = 19 * 1024..=256 * 1024;
+  pub const PASSES: RangeInclusive<u8> = 2..=10;
+  pub const LANES: RangeInclusive<u8> = 1..=4;
 
   fn check(self) -> Result<Self, EncryptError> {
     let safe = Self::MEMORY_KIB.contains(&self.memory_kib)
@@ -211,7 +213,7 @@ impl Header {
   }
 
   fn aad(&self, cipher: Cipher) -> Vec<u8> {
-    let mut aad = format!("{VERSION}:{}:", cipher.id()).into_bytes();
+    let mut aad = format!("{AAD_PREFIX}{}:", cipher.id()).into_bytes();
     aad.extend_from_slice(&self.to_bytes());
     aad
   }
@@ -257,24 +259,25 @@ impl Header {
 /// Every way this tool can encrypt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scheme {
-  V2(Cipher),
+  /// An AEAD cipher with an Argon2id key.
+  Argon2(Cipher),
   /// AES-256-GCM with a SHA-256 key ([`encrypt_text`]).
   Legacy,
 }
 
 impl Scheme {
   pub const ALL: [Self; 4] = [
-    Self::V2(Cipher::XChaCha20Poly1305),
-    Self::V2(Cipher::Aes256Gcm),
-    Self::V2(Cipher::Aes256GcmSiv),
+    Self::Argon2(Cipher::XChaCha20Poly1305),
+    Self::Argon2(Cipher::Aes256Gcm),
+    Self::Argon2(Cipher::Aes256GcmSiv),
     Self::Legacy,
   ];
 
   pub fn name(self) -> &'static str {
     match self {
-      Self::V2(Cipher::XChaCha20Poly1305) => "XChaCha20-Poly1305",
-      Self::V2(Cipher::Aes256Gcm) => "AES-256-GCM + HKDF",
-      Self::V2(Cipher::Aes256GcmSiv) => "AES-256-GCM-SIV",
+      Self::Argon2(Cipher::XChaCha20Poly1305) => "XChaCha20-Poly1305",
+      Self::Argon2(Cipher::Aes256Gcm) => "AES-256-GCM + HKDF",
+      Self::Argon2(Cipher::Aes256GcmSiv) => "AES-256-GCM-SIV",
       Self::Legacy => "Legacy: AES-256-GCM (SHA-256)",
     }
   }
@@ -288,39 +291,30 @@ pub struct Detected {
   pub kdf: Option<KdfParams>,
 }
 
-/// Splits `v2:{cipher}:{base64}`. `None` when it has no `:`, so it can only be legacy.
-fn split_v2(payload: &str) -> Result<Option<(Cipher, &str)>, EncryptError> {
-  let Some((version, rest)) = payload.split_once(':') else {
+/// Splits `{cipher}:{base64}`. `None` when it has no `:`, so it can only be legacy.
+fn split_cipher(payload: &str) -> Result<Option<(Cipher, &str)>, EncryptError> {
+  let payload = payload.strip_prefix(AAD_PREFIX).unwrap_or(payload);
+  let Some((id, body)) = payload.split_once(':') else {
     return Ok(None);
   };
-  if version != VERSION {
-    let number = version.strip_prefix('v').unwrap_or_default();
-    let is_version = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-    return Err(if is_version {
-      EncryptError::UnknownFormat
-    } else {
-      EncryptError::InvalidFormat
-    });
-  }
-  let (id, body) = rest.split_once(':').ok_or(EncryptError::InvalidFormat)?;
   let cipher = Cipher::ALL
     .into_iter()
     .find(|c| c.id() == id)
-    .ok_or(EncryptError::UnknownFormat)?;
+    .ok_or(EncryptError::InvalidFormat)?;
   Ok(Some((cipher, body)))
 }
 
 /// Recognises a payload from its first few bytes, however long it is.
 pub fn detect(payload: &str) -> Result<Detected, EncryptError> {
   let payload = payload.trim();
-  if let Some((cipher, body)) = split_v2(payload)? {
+  if let Some((cipher, body)) = split_cipher(payload)? {
     let head = body
       .as_bytes()
       .get(..HEADER_B64_LEN)
       .ok_or(EncryptError::Truncated)?;
     let head = B64.decode(head).map_err(|_| EncryptError::Base64Decode)?;
     return Ok(Detected {
-      scheme: Scheme::V2(cipher),
+      scheme: Scheme::Argon2(cipher),
       kdf: Some(Header::parse(&head)?.kdf),
     });
   }
@@ -334,9 +328,18 @@ pub fn detect(payload: &str) -> Result<Detected, EncryptError> {
   })
 }
 
-pub fn encrypt(scheme: Scheme, text: &str, passphrase: &str) -> Result<String, EncryptError> {
+/// `kdf` replaces the default Argon2id settings. The legacy format has none.
+pub fn encrypt(
+  scheme: Scheme,
+  kdf: Option<KdfParams>,
+  text: &str,
+  passphrase: &str,
+) -> Result<String, EncryptError> {
   match scheme {
-    Scheme::V2(cipher) => encrypt_v2(cipher, cipher.default_kdf(), text, passphrase),
+    Scheme::Argon2(cipher) => {
+      let kdf = kdf.unwrap_or_else(|| cipher.default_kdf());
+      encrypt_argon2(cipher, kdf, text, passphrase)
+    }
     Scheme::Legacy => encrypt_text(text, passphrase),
   }
 }
@@ -344,13 +347,13 @@ pub fn encrypt(scheme: Scheme, text: &str, passphrase: &str) -> Result<String, E
 /// Decrypts a payload in any format this tool has ever produced.
 pub fn decrypt(payload: &str, passphrase: &str) -> Result<String, EncryptError> {
   let payload = payload.trim();
-  match split_v2(payload)? {
-    Some((cipher, body)) => decrypt_v2(cipher, body, passphrase),
+  match split_cipher(payload)? {
+    Some((cipher, body)) => decrypt_argon2(cipher, body, passphrase),
     None => decrypt_text(payload, passphrase),
   }
 }
 
-fn encrypt_v2(
+fn encrypt_argon2(
   cipher: Cipher,
   kdf: KdfParams,
   text: &str,
@@ -381,12 +384,12 @@ fn encrypt_v2(
   let tag = cipher.seal(&key, nonce, &header.aad(cipher), &mut bytes[start..])?;
   bytes.extend_from_slice(&tag);
 
-  let mut out = format!("{VERSION}:{}:", cipher.id());
+  let mut out = format!("{}:", cipher.id());
   B64.encode_string(&bytes, &mut out);
   Ok(out)
 }
 
-fn decrypt_v2(cipher: Cipher, body: &str, passphrase: &str) -> Result<String, EncryptError> {
+fn decrypt_argon2(cipher: Cipher, body: &str, passphrase: &str) -> Result<String, EncryptError> {
   let mut bytes = Zeroizing::new(B64.decode(body).map_err(|_| EncryptError::Base64Decode)?);
   let header = Header::parse(&bytes)?;
 
@@ -418,7 +421,7 @@ mod tests {
 
   const TEXT: &str = "नमस्ते, world 🔐";
 
-  /// Changes the decoded bytes of a `v2` payload.
+  /// Changes the decoded bytes of an Argon2id payload.
   fn tamper(payload: &str, change: impl FnOnce(&mut Vec<u8>)) -> String {
     let (prefix, body) = payload.rsplit_once(':').unwrap();
     let mut bytes = B64.decode(body).unwrap();
@@ -429,9 +432,9 @@ mod tests {
   #[test]
   fn roundtrip_and_detection() {
     for scheme in Scheme::ALL {
-      let payload = encrypt(scheme, TEXT, "secret").unwrap();
+      let payload = encrypt(scheme, None, TEXT, "secret").unwrap();
       let kdf = match scheme {
-        Scheme::V2(cipher) => Some(cipher.default_kdf()),
+        Scheme::Argon2(cipher) => Some(cipher.default_kdf()),
         Scheme::Legacy => None,
       };
       assert_eq!(detect(&payload).unwrap(), Detected { scheme, kdf });
@@ -448,18 +451,18 @@ mod tests {
     // Made with Node's OpenSSL and Argon2, not with this code. If this test fails, the format
     // has changed and people can no longer read what they saved.
     let payloads = [
-      "v2:xchacha20poly1305:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV5uyyM3\
+      "xchacha20poly1305:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV5uyyM3\
        C27v/VYToUh8yYgX3/fyfGSJ+wSsTjryOrn/uWacPbxDSO7ihWBsV8tJDbubPNPZ3aG/R1025/HJArehNm0UbseR\
        DNzGkCowFWRRabVwLJ9q70u3Q+U6SDFagXduaJmeIuwsPCUDnPC+ojnPfNLmoIXkYozvhwgy2tPThZxfDFmeR3bG\
        DBGLLkuplZcyDZflsMzQyn7+w/uoGYIwOQv6Xb7HL900y5wVLsY8NAo4Eg//qIWJyT9UBKw978jApDdkRVm2LLGh\
        0cOK4Om299r21qhHIgTZmkwTmL3m/kkMsmKuyVZ2u0krcGdhfopqsEZMIEQULgc1f9LNIBWV4/EFhEXPZKhlQxsG\
        Ipwit",
-      "v2:aes256gcm:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS9j+dPVEIck/qfYf6sPhBDi53Cia6w1\
+      "aes256gcm:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS9j+dPVEIck/qfYf6sPhBDi53Cia6w1\
        bOQ6QR2kREC+GzMKr44b5CuVLHNifoPchZic2obi5xwHcwoUpIOTfsuI1+cSmg22p7O/hpuWIPoMIPu3DPt7e6Vt\
        Ng0kyIxS9Itre58XIrSH4k3ZvSJ2ZLIWPJz/fPgWWjKcSeVdfQZmNxR3mh3VECz4CO5ZBINXuTRP8u/D7tuAZKxy\
        /MkOKnw8f+akR3nugdKcri2mQmtosU7L5DDg8bfEPi8yWtKty6k6LFrJoR+9s1vndV+rd9wj1AK2Y+JyH86WgUlz\
        afrs+hWqPp6gxuvoYNWrrmwAFS0puPyBZAatmQ6fTH4nWjgHYKMMhL4L2filPgmqjVyqy",
-      "v2:aes256gcmsiv:AAEAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS00NDI5jOVFtkOOS6A4liR+GpHsr\
+      "aes256gcmsiv:AAEAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS00NDI5jOVFtkOOS6A4liR+GpHsr\
        0dvJDyoIj+lvhg1D18WvOKPAQkZln+U6RCCbCrYbPvwECpfDuoI7Sveo1ang376QDCWyQWpTCV/R7V4K5cZ0XLXx\
        dv4wu9CYIhSHyPP/vDtsGKJRFUrikNv+cz4EN55pV8mfWc5OND/lDqCh9God5jEHcSrpVqaSPwcGogAM2y5rPncc\
        8ZP+qKBECS+Spd1NqaxwKAtjhxhwd1iYSU7gBmhIQ5THyD1QTSGDikUQ/f4mmQJPC01Op8/bEjaj/6oBdmcel6KM\
@@ -476,14 +479,26 @@ mod tests {
   }
 
   #[test]
+  fn first_day_prefix_still_decrypts() {
+    for cipher in Cipher::ALL {
+      let scheme = Scheme::Argon2(cipher);
+      let payload = encrypt(scheme, None, TEXT, "secret").unwrap();
+      assert!(payload.starts_with(cipher.id()));
+      let prefixed = format!("v2:{payload}");
+      assert_eq!(detect(&prefixed).unwrap().scheme, scheme);
+      assert_eq!(decrypt(&prefixed, "secret").unwrap(), TEXT);
+    }
+  }
+
+  #[test]
   fn salt_and_nonce_are_fresh() {
     for cipher in Cipher::ALL {
       let head = |payload: String| {
         let (_, body) = payload.rsplit_once(':').unwrap();
         B64.decode(body).unwrap()[6..HEADER_LEN + cipher.nonce_len()].to_vec()
       };
-      let a = head(encrypt(Scheme::V2(cipher), "x", "k").unwrap());
-      let b = head(encrypt(Scheme::V2(cipher), "x", "k").unwrap());
+      let a = head(encrypt(Scheme::Argon2(cipher), None, "x", "k").unwrap());
+      let b = head(encrypt(Scheme::Argon2(cipher), None, "x", "k").unwrap());
       assert_ne!(a[..SALT_LEN], b[..SALT_LEN]);
       assert_ne!(a[SALT_LEN..], b[SALT_LEN..]);
     }
@@ -493,7 +508,7 @@ mod tests {
   fn passphrase_is_used_exactly() {
     for scheme in Scheme::ALL {
       // Composed é; the wrong guesses differ in whitespace, case, or Unicode normalization.
-      let payload = encrypt(scheme, TEXT, "caf\u{e9} ").unwrap();
+      let payload = encrypt(scheme, None, TEXT, "caf\u{e9} ").unwrap();
       for wrong in ["caf\u{e9}", "Caf\u{e9} ", "cafe\u{301} ", ""] {
         assert!(matches!(
           decrypt(&payload, wrong),
@@ -507,7 +522,7 @@ mod tests {
   #[test]
   fn any_changed_bit_is_rejected() {
     for cipher in Cipher::ALL {
-      let payload = encrypt(Scheme::V2(cipher), TEXT, "secret").unwrap();
+      let payload = encrypt(Scheme::Argon2(cipher), None, TEXT, "secret").unwrap();
       let nonce = HEADER_LEN;
       let text = nonce + cipher.nonce_len();
       let tag = text + PADDING;
@@ -564,8 +579,8 @@ mod tests {
   #[test]
   fn switching_the_cipher_is_rejected() {
     // The two with the same nonce length, so that the payload still parses.
-    let payload = encrypt(Scheme::V2(Cipher::Aes256GcmSiv), TEXT, "secret").unwrap();
-    let changed = payload.replace(":aes256gcmsiv:", ":aes256gcm:");
+    let payload = encrypt(Scheme::Argon2(Cipher::Aes256GcmSiv), None, TEXT, "secret").unwrap();
+    let changed = payload.replace("aes256gcmsiv:", "aes256gcm:");
     assert_ne!(changed, payload);
     assert!(matches!(
       decrypt(&changed, "secret"),
@@ -575,7 +590,13 @@ mod tests {
 
   #[test]
   fn unsafe_settings_are_rejected_before_deriving() {
-    let payload = encrypt(Scheme::V2(Cipher::XChaCha20Poly1305), TEXT, "secret").unwrap();
+    let payload = encrypt(
+      Scheme::Argon2(Cipher::XChaCha20Poly1305),
+      None,
+      TEXT,
+      "secret",
+    )
+    .unwrap();
     let unsafe_settings: [(u32, u8, u8); 8] = [
       (0, 3, 1),
       (19 * 1024 - 1, 3, 1),
@@ -600,6 +621,15 @@ mod tests {
         detect(&changed),
         Err(EncryptError::UnsafeKdfParams)
       ));
+      let kdf = KdfParams {
+        memory_kib: memory,
+        passes,
+        lanes,
+      };
+      assert!(matches!(
+        encrypt(Scheme::Argon2(Cipher::Aes256Gcm), Some(kdf), TEXT, "secret"),
+        Err(EncryptError::UnsafeKdfParams)
+      ));
     }
   }
 
@@ -611,7 +641,7 @@ mod tests {
       lanes: 2,
     };
     for cipher in Cipher::ALL {
-      let payload = encrypt_v2(cipher, kdf, TEXT, "secret").unwrap();
+      let payload = encrypt(Scheme::Argon2(cipher), Some(kdf), TEXT, "secret").unwrap();
       assert_eq!(detect(&payload).unwrap().kdf, Some(kdf));
       assert_eq!(decrypt(&payload, "secret").unwrap(), TEXT);
     }
@@ -623,7 +653,7 @@ mod tests {
       let overhead = HEADER_LEN + cipher.nonce_len() + TAG_LEN;
       for (len, padded) in [(0, 256), (1, 256), (252, 256), (253, 512)] {
         let text = "a".repeat(len);
-        let payload = encrypt(Scheme::V2(cipher), &text, "k").unwrap();
+        let payload = encrypt(Scheme::Argon2(cipher), None, &text, "k").unwrap();
         let (_, body) = payload.rsplit_once(':').unwrap();
         assert_eq!(B64.decode(body).unwrap().len(), overhead + padded);
         assert_eq!(decrypt(&payload, "k").unwrap(), text);
@@ -635,7 +665,7 @@ mod tests {
   fn large_text_roundtrip() {
     let text = TEXT.repeat(4 * 1024 * 1024 / TEXT.len());
     for scheme in Scheme::ALL {
-      let payload = encrypt(scheme, &text, "secret").unwrap();
+      let payload = encrypt(scheme, None, &text, "secret").unwrap();
       assert_eq!(detect(&payload).unwrap().scheme, scheme);
       assert!(decrypt(&payload, "secret").unwrap() == text);
     }
@@ -643,7 +673,7 @@ mod tests {
 
   #[test]
   fn broken_payloads_are_explained() {
-    let payload = encrypt(Scheme::V2(Cipher::XChaCha20Poly1305), TEXT, "k").unwrap();
+    let payload = encrypt(Scheme::Argon2(Cipher::XChaCha20Poly1305), None, TEXT, "k").unwrap();
     let cut = &payload[..payload.len() - 8];
     assert!(matches!(decrypt(cut, "k"), Err(EncryptError::Truncated)));
     let cut = &payload[..payload.len() - 7];
@@ -653,21 +683,15 @@ mod tests {
       decrypt(&extended, "k"),
       Err(EncryptError::DecryptFailed)
     ));
-    for both in ["v2:aes256gcm:", "v2:aes256gcm:AAAA"] {
+    for both in ["aes256gcm:", "aes256gcm:AAAA"] {
       assert!(matches!(detect(both), Err(EncryptError::Truncated)));
       assert!(matches!(decrypt(both, "k"), Err(EncryptError::Truncated)));
-    }
-    for newer in ["v3:aes256gcm:AAAA", "v2:rot13:AAAA"] {
-      assert!(matches!(detect(newer), Err(EncryptError::UnknownFormat)));
-      assert!(matches!(
-        decrypt(newer, "k"),
-        Err(EncryptError::UnknownFormat)
-      ));
     }
     for junk in [
       "",
       "hello",
       "v2:",
+      "rot13:AAAA",
       "https://example.com/a-b",
       "é:-",
       "well-known",
@@ -676,7 +700,7 @@ mod tests {
       assert!(decrypt(junk, "k").is_err());
     }
     // A multi-byte character where the header would end must not panic.
-    let odd = format!("v2:aes256gcm:{}€€", "A".repeat(HEADER_B64_LEN - 1));
+    let odd = format!("aes256gcm:{}€€", "A".repeat(HEADER_B64_LEN - 1));
     assert!(matches!(detect(&odd), Err(EncryptError::Base64Decode)));
   }
 
