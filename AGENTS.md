@@ -10,7 +10,8 @@ app is and how to run it.
 - **No server in production.** Every route is `SsrMode::Static`: the native binary
   writes the HTML into `target/site` and GitHub Pages serves it. The same binary
   is the dev server.
-- No JS toolchain: cargo-leptos runs the standalone Tailwind CLI.
+- No JS toolchain: cargo-leptos runs the standalone Tailwind CLI. The browser tests use
+  Playwright for Python through uv.
 
 ## Layout
 
@@ -48,9 +49,12 @@ People have stored hashes and payloads made by this site, so these must not chan
 - Salted SHA: `hex(hash(password + salt_hex)) + salt_hex`.
 - scrypt: `salt_hex:hash_hex`, without parameters.
 - Better Auth scrypt: N=16384, r=16, p=1, 64 bytes, NFKC password, salt as hex text.
-- AES-256-GCM: `base64(nonce)-base64(ciphertext + tag)`, key = SHA-256 of the passphrase.
+- Legacy AES-256-GCM: `base64(nonce)-base64(ciphertext + tag)`, key = SHA-256 of the passphrase.
+- `v2:{cipher}:{base64}`: Argon2id with an AEAD cipher. The layout is documented at the top of
+  `utils/encrypt_v2.rs`. The Argon2id settings are stored in the payload, so the defaults for new
+  payloads can change. Anything else needs a new version prefix.
 
-Hashing blocks the main thread. `forms::Job` waits one paint first so that the spinner shows.
+Hashing and key derivation block the main thread. `components::job::Job` waits one paint first so that the spinner shows.
 
 ## Commands
 
@@ -61,4 +65,8 @@ cargo clippy --all-targets
 cargo clippy --lib --no-default-features --features hydrate --target wasm32-unknown-unknown
 cargo fmt
 ./scripts/build.sh
+./scripts/test-browser.sh   # against the last production build
 ```
+
+`app_checks.yml` runs all of these on pull requests. On `main`, `deploy.yml` runs them again and
+publishes the site only if they pass.
