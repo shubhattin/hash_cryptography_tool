@@ -10,10 +10,10 @@ from playwright.sync_api import Page, expect
 
 SITE = Path(__file__).parents[2] / "target" / "site"
 
-# The same payloads as in src/utils/encrypt_v2.rs, made with Node's OpenSSL.
+# The same payloads as in src/utils/encrypt_argon2.rs, made with Node's OpenSSL.
 STORED = {
     "XChaCha20-Poly1305": (
-        "v2:xchacha20poly1305:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV5u"
+        "xchacha20poly1305:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV5u"
         "yyM3C27v/VYToUh8yYgX3/fyfGSJ+wSsTjryOrn/uWacPbxDSO7ihWBsV8tJDbubPNPZ3aG/R1025/HJAreh"
         "Nm0UbseRDNzGkCowFWRRabVwLJ9q70u3Q+U6SDFagXduaJmeIuwsPCUDnPC+ojnPfNLmoIXkYozvhwgy2tPT"
         "hZxfDFmeR3bGDBGLLkuplZcyDZflsMzQyn7+w/uoGYIwOQv6Xb7HL900y5wVLsY8NAo4Eg//qIWJyT9UBKw9"
@@ -21,7 +21,7 @@ STORED = {
         "IBWV4/EFhEXPZKhlQxsGIpwit"
     ),
     "AES-256-GCM + HKDF": (
-        "v2:aes256gcm:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS9j+dPVEIck/qfYf6sPhBDi53Ci"
+        "aes256gcm:AACAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS9j+dPVEIck/qfYf6sPhBDi53Ci"
         "a6w1bOQ6QR2kREC+GzMKr44b5CuVLHNifoPchZic2obi5xwHcwoUpIOTfsuI1+cSmg22p7O/hpuWIPoMIPu3"
         "DPt7e6VtNg0kyIxS9Itre58XIrSH4k3ZvSJ2ZLIWPJz/fPgWWjKcSeVdfQZmNxR3mh3VECz4CO5ZBINXuTRP"
         "8u/D7tuAZKxy/MkOKnw8f+akR3nugdKcri2mQmtosU7L5DDg8bfEPi8yWtKty6k6LFrJoR+9s1vndV+rd9wj"
@@ -29,7 +29,7 @@ STORED = {
         "y"
     ),
     "AES-256-GCM-SIV": (
-        "v2:aes256gcmsiv:AAEAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS00NDI5jOVFtkOOS6A4liR+G"
+        "aes256gcmsiv:AAEAAAMBAAECAwQFBgcICQoLDA0OD0BBQkNERUZHSElKS00NDI5jOVFtkOOS6A4liR+G"
         "pHsr0dvJDyoIj+lvhg1D18WvOKPAQkZln+U6RCCbCrYbPvwECpfDuoI7Sveo1ang376QDCWyQWpTCV/R7V4K"
         "5cZ0XLXxdv4wu9CYIhSHyPP/vDtsGKJRFUrikNv+cz4EN55pV8mfWc5OND/lDqCh9God5jEHcSrpVqaSPwcG"
         "ogAM2y5rPncc8ZP+qKBECS+Spd1NqaxwKAtjhxhwd1iYSU7gBmhIQ5THyD1QTSGDikUQ/f4mmQJPC01Op8/b"
@@ -136,6 +136,41 @@ def test_encrypt_and_decrypt(page: Page, scheme: str):
     decrypt.click()
     expect(page.get_by_text("Wrong passphrase, or the payload was changed.")).to_be_visible()
     expect(page.locator("output")).to_have_text("")
+
+
+def test_encryption_settings(page: Page):
+    open_page(page, "/encrypt")
+    memory, passes, lanes = (page.locator(f"#encrypt-{f}") for f in ("memory", "passes", "lanes"))
+    reset = page.get_by_role("button", name="Reset to defaults")
+    expect(memory).to_have_value("32")
+    expect(reset).to_be_hidden()
+
+    # Every algorithm has its own defaults, and the legacy format has no settings.
+    memory.fill("100")
+    page.get_by_role("radio", name="AES-256-GCM-SIV").check()
+    expect(memory).to_have_value("64")
+    page.get_by_role("radio", name="Legacy").check()
+    expect(memory).to_be_hidden()
+    page.get_by_role("radio", name="XChaCha20-Poly1305").check()
+    expect(memory).to_have_value("32")
+
+    # Out of range values are pulled in when leaving the field.
+    memory.fill("5")
+    memory.blur()
+    expect(memory).to_have_value("19")
+    reset.click()
+    expect(memory).to_have_value("32")
+
+    memory.fill("20")
+    passes.fill("2")
+    lanes.fill("2")
+    page.locator("#encrypt-text").fill("hello")
+    page.locator("#encrypt-key").fill("secret")
+    page.get_by_role("button", name="Encrypt", exact=True).click()
+    page.get_by_role("button", name="Decrypt this").click()
+    expect(page.get_by_text("Argon2id · 20 MiB · 2 passes · 2 lanes")).to_be_visible()
+    page.get_by_role("button", name="Decrypt", exact=True).click()
+    expect(page.locator("output")).to_have_text("hello")
 
 
 @pytest.mark.parametrize("scheme", STORED)
