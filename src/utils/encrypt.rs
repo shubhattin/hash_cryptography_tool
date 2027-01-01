@@ -1,4 +1,6 @@
-//! Authenticated encryption using AES-256-GCM.
+//! The legacy payload format: AES-256-GCM with a SHA-256 key. People have stored payloads
+//! in it, so it must keep working as is. Newer formats are in [`encrypt_v2`](super::encrypt_v2),
+//! which also picks the right one when decrypting.
 //!
 //! Passphrase → SHA-256 → 32-byte key. Ciphertext format: `{base64(nonce)}-{base64(ciphertext+tag)}`.
 
@@ -15,8 +17,16 @@ const NONCE_LEN: usize = 12;
 
 #[derive(Debug, Error)]
 pub enum EncryptError {
-  #[error("That isn't a payload made by this tool (expected nonce-ciphertext).")]
+  #[error("That isn't a payload made by this tool.")]
   InvalidFormat,
+  #[error("This payload uses a format that this version of the tool doesn't know.")]
+  UnknownFormat,
+  #[error("The payload is incomplete. Part of it is missing.")]
+  Truncated,
+  #[error("The payload asks for key derivation settings outside the safe range.")]
+  UnsafeKdfParams,
+  #[error("There isn't enough free memory to derive the key.")]
+  OutOfMemory,
   #[error("The payload isn't valid Base64. Part of it may be missing.")]
   Base64Decode,
   #[error("Wrong passphrase, or the payload was changed.")]
